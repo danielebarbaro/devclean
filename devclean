@@ -46,9 +46,19 @@ run() {
   "$@" || { echo "warning: failed: $*" >&2; failed=1; }
 }
 
-free_space() { df -h / | awk 'NR==2 {print $4}'; }
+free_kb() { df -k / | awk 'NR==2 {print $4}'; }
 
-before=$(free_space)
+# Kilobytes to a human readable size, e.g. 2306867 -> 2.2 GB.
+human() {
+  awk -v kb="$1" 'BEGIN {
+    split("KB MB GB TB", unit, " ")
+    if (kb < 0) { sign = "-"; kb = -kb }
+    for (i = 1; kb >= 1024 && i < 4; i++) kb /= 1024
+    printf "%s%.1f %s", sign, kb, unit[i]
+  }'
+}
+
+before=$(free_kb)
 
 step composer composer && run composer clear-cache
 step npm npm && run npm cache clean --force
@@ -82,5 +92,6 @@ if step landed git-landed-all; then
 fi
 
 echo
-echo "Free space on /: $before -> $(free_space)"
+after=$(free_kb)
+echo "Free space on /: $(human "$before") -> $(human "$after") (freed $(human $((after - before))))"
 exit $failed
