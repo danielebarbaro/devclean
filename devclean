@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# devclean: free disk space by clearing package manager caches and unused
+# Docker data, then delete git branches already landed (via git landed-all).
+# Tools that are not installed are skipped.
+#
+# Config: ${XDG_CONFIG_HOME:-~/.config}/devclean/config (see config.example).
+#
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Daniele Barbaro
+set -uo pipefail
+
+# -n: print the commands without running them. -y: no confirmations.
+dry_run=0
+force=""
+landed_flag="-d"
+while getopts ny opt; do
+  case $opt in
+    n) dry_run=1 ;;
+    y) force="-f"; landed_flag="-y" ;;
+    *) echo "usage: devclean [-n] [-y]" >&2; exit 2 ;;
+  esac
+done
+
+SKIP=""
+LANDED_DIRS=()
+config="${XDG_CONFIG_HOME:-$HOME/.config}/devclean/config"
+if [[ -f $config ]]; then
+  # shellcheck source=/dev/null
+  source "$config" || { echo "error: cannot load $config" >&2; exit 1; }
+fi
+
+failed=0
+
+# Announce a step. Returns 1 when it is disabled in config or its tool is missing.
+step() {
+  case " $SKIP " in
+    *" $1 "*) echo "-- $1: skipped (config)"; return 1 ;;
+  esac
+  command -v "$2" >/dev/null 2>&1 || { echo "-- $1: $2 not installed, skipped"; return 1; }
+  echo "== $1"
+}
+
+run() {
+  echo "+ $*"
+  [[ $dry_run == 1 ]] && return 0
+  "$@" || { echo "warning: failed: $*" >&2; failed=1; }
+}
+
+free_space() { df -h / | awk 'NR==2 {print $4}'; }
+
+before=$(free_space)
+
+step composer composer && run composer clear-cache
+step npm npm && run npm cache clean --force
+step pnpm pnpm && run pnpm store prune
+step yarn yarn && run yarn cache clean
+step brew brew && run brew cleanup --prune=all
+
+if step docker docker; then
+  if docker info >/dev/null 2>&1; then
+    # $force is intentionally unquoted: empty means no flag at all.
+    # shellcheck disable=SC2086
+    {
+      run docker builder prune -a $force
+      run docker container prune $force
+      run docker image prune -a $force
+    }
+  else
+    echo "warning: Docker daemon not running, skipped" >&2
+  fi
+fi
+
+# Deletes local branches already landed: asks once per repository, or never with -y.
+if step landed git-landed-all; then
+  for dir in ${LANDED_DIRS[@]+"${LANDED_DIRS[@]}"}; do
+    if [[ -d $dir ]]; then
+      run git landed-all "$landed_flag" "$dir"
+    else
+      echo "warning: $dir not found, skipped" >&2
+    fi
+  done
+fi
+
+echo
+echo "Free space on /: $before -> $(free_space)"
+exit $failed

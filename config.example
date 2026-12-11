@@ -1,0 +1,15 @@
+# devclean config. Copy to ~/.config/devclean/config and adjust per machine.
+# This file is sourced by bash.
+
+# Steps to skip, space separated.
+# Available: composer npm pnpm yarn brew docker landed
+SKIP=""
+
+# Folders scanned by `git landed-all`, which deletes local branches already
+# landed on the default branch in every repository found.
+# Leave empty to scan nothing.
+LANDED_DIRS=(
+  "$HOME/labs"
+  "$HOME/github"
+  "$HOME/Development"
+)
