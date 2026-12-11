@@ -38,13 +38,14 @@ Warning: `docker image prune -a` removes every image not used by a container, an
 ## Install
 
 ```sh
-git clone <repo-url> ~/Development/devclean
-ln -s ~/Development/devclean/{devclean,git-landed,git-landed-all} ~/.local/bin/
-mkdir -p ~/.config/devclean
-cp ~/Development/devclean/config.example ~/.config/devclean/config
+curl -fsSL https://raw.githubusercontent.com/danielebarbaro/devclean/main/install.sh | bash
 ```
 
-`~/.local/bin` must be on the `PATH`.
+No root needed. The installer downloads `devclean`, `git-landed` and `git-landed-all` to `~/.local/bin`, writes `~/.config/devclean/config` from `config.example`, and finishes with a dry run that deletes nothing.
+
+Re-running the installer is safe. It updates the commands and keeps the existing config.
+
+`~/.local/bin` must be on the `PATH`. Set `DEVCLEAN_BIN_DIR` to install somewhere else.
 
 ## Usage
 
@@ -64,3 +65,32 @@ The exit code is 1 when at least one command failed.
 - `LANDED_DIRS`: folders whose repositories are cleaned by `git landed-all`. Empty means none.
 
 Without a config file every step runs and no folder is scanned.
+
+## Project layout
+
+```
+bin/devclean        the cleanup command
+bin/git-landed      delete landed branches in one repository
+bin/git-landed-all  run git landed on every repository under a folder
+config.example      config template
+install.sh          installer
+test/               bats tests
+```
+
+## Development
+
+Requires `shellcheck` and `bats`.
+
+```sh
+make check   # lint and tests
+```
+
+To run the commands straight from a clone, symlink them instead of using the installer.
+
+```sh
+ln -sf "$PWD"/bin/* ~/.local/bin/
+```
+
+## License
+
+MIT. See `LICENSE`.
