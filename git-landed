@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# git landed: remove local branches (and their worktrees) already landed on the
+# default branch, whether merged, squashed or rebased. Lists first, asks before
+# deleting. Dirty worktrees and unverified branches are never touched.
+#
+# Install: save as git-landed somewhere on PATH, chmod +x, run `git landed`.
+# Optional: gh (GitHub CLI) to also recognise branches of merged pull requests.
+#
+# Squash detection adapted from not-an-aardvark/git-delete-squashed (MIT).
+#
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Daniele Barbaro
+set -uo pipefail
+
+# -n: list only, never delete. -y: delete without asking.
+dry_run=0
+assume_yes=0
+while getopts ny opt; do
+  case $opt in
+    n) dry_run=1 ;;
+    y) assume_yes=1 ;;
+    *) echo "usage: git landed [-n|-y]" >&2; exit 2 ;;
+  esac
+done
+
+git rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repository" >&2; exit 1; }
+
+default=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+default=${default:-main}
+current=$(git branch --show-current)
+
+echo "Fetching and pruning remotes..."
+git fetch --prune --quiet || echo "warning: fetch failed, using local state" >&2
+
+# Branches whose PR was merged on GitHub (any strategy), if gh is available.
+merged_prs=""
+if command -v gh >/dev/null 2>&1; then
+  merged_prs=$(gh pr list --state merged --limit 1000 --json headRefName,headRefOid --jq '.[] | "\(.headRefName) \(.headRefOid)"' 2>/dev/null || true)
+fi
+
+# True when the local tip is the head of a merged PR, or an ancestor of it.
+# Matching on the name alone would delete a branch reused after its merge.
+pr_merged() {
+  local tip oid
+  tip=$(git rev-parse "$1")
+  while read -r oid; do
+    [[ $tip == "$oid" ]] && return 0
+    git merge-base --is-ancestor "$tip" "$oid" 2>/dev/null && return 0
+  done < <(awk -v b="$1" '$1==b {print $2}' <<<"$merged_prs")
+  return 1
+}
+
+# Worktree path for a branch, empty if none.
+worktree_of() {
+  git worktree list --porcelain | awk -v ref="refs/heads/$1" '
+    /^worktree /{path=substr($0,10)} $0=="branch " ref {print path; exit}'
+}
+
+# True when every commit of the branch has a patch-equivalent commit on the
+# default branch (rebase, even if the default branch touched the same files later).
+rebased_commits() {
+  local out
+  out=$(git cherry "$default" "$1" 2>/dev/null) || return 1
+  [[ -n $out ]] && ! grep -q '^+' <<<"$out"
+}
+
+# True when the whole diff of the branch is already in the default branch
+# (covers squash and rebase, where commit SHAs differ).
+landed_by_content() {
+  local base tmp
+  base=$(git merge-base "$default" "$1" 2>/dev/null) || return 1
+  tmp=$(git commit-tree "$1^{tree}" -p "$base" -m _) || return 1
+  [[ $(git cherry "$default" "$tmp") == -* ]]
+}
+
+to_delete=()
+to_delete_wt=()
+printf '\n%-45s %-12s %s\n' BRANCH REASON WORKTREE
+while IFS=' ' read -r branch track; do
+  [[ $branch == "$default" || $branch == "$current" ]] && continue
+
+  reason=""
+  if git merge-base --is-ancestor "$branch" "$default" 2>/dev/null; then
+    reason="merged"
+  elif pr_merged "$branch"; then
+    reason="pr-merged"
+  elif rebased_commits "$branch"; then
+    reason="rebased"
+  elif landed_by_content "$branch"; then
+    reason="squash/rebase"
+  elif [[ $track == "[gone]" ]]; then
+    reason="gone?"
+  else
+    continue
+  fi
+
+  wt=$(worktree_of "$branch")
+  note="${wt:--}"
+  if [[ $reason == "gone?" ]]; then
+    printf '%-45s %-12s %s  (skipped: remote deleted but not found merged)\n' "$branch" "$reason" "$note"
+    continue
+  fi
+  if [[ -n $wt && -n $(git -C "$wt" status --porcelain 2>/dev/null) ]]; then
+    printf '%-45s %-12s %s  (skipped: uncommitted changes)\n' "$branch" "$reason" "$note"
+    continue
+  fi
+  printf '%-45s %-12s %s\n' "$branch" "$reason" "$note"
+  to_delete+=("$branch")
+  to_delete_wt+=("$wt")
+done < <(git for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads)
+
+echo
+if ((${#to_delete[@]} == 0)); then
+  echo "Nothing to delete."
+  exit 0
+fi
+
+((dry_run)) && exit 0
+if ((!assume_yes)); then
+  read -r -p "Delete ${#to_delete[@]} branches and their worktrees? [y/N] " answer </dev/tty
+  [[ $answer =~ ^[yY]$ ]] || { echo "Aborted."; exit 0; }
+fi
+
+failed=0
+for i in "${!to_delete[@]}"; do
+  branch=${to_delete[$i]}
+  wt=${to_delete_wt[$i]}
+  if [[ -n $wt ]] && ! git worktree remove "$wt"; then
+    echo "failed to remove worktree $wt, keeping $branch" >&2
+    failed=1
+    continue
+  fi
+  git branch -D "$branch" || failed=1
+done
+git worktree prune
+exit $failed
