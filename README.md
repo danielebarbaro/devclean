@@ -18,6 +18,8 @@ A step is skipped when its tool is not installed, so the same script works on ma
 
 The `landed` step deletes local branches (and their worktrees) already landed on the default branch, in every repository under the configured folders. It asks once per repository. Dirty worktrees and branches not verified as landed are never touched.
 
+Only list folders whose repositories you trust. `git landed-all` runs git inside every repository it finds. It disables their hooks and fsmonitor command, but other settings in a repository's `.git/config` (remote helpers, filters) can still run commands.
+
 ## Bundled git commands
 
 The repository ships the two commands used by the `landed` step. They also work on their own.

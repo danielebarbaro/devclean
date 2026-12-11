@@ -20,6 +20,12 @@ shift $((OPTIND - 1))
 
 root=${1:-.}
 export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10"
+# Repositories under $root may not all be trusted: do not run their hooks or
+# fsmonitor command. Other config (remote helpers, filters) is still honoured,
+# so only scan folders whose repositories you trust.
+export GIT_CONFIG_COUNT=2 \
+  GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
+  GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
 
 failed=0
 while read -r repo; do
